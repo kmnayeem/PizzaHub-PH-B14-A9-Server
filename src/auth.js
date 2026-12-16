@@ -1,7 +1,7 @@
 import { betterAuth } from "better-auth";
 import { jwt } from "better-auth/plugins";
 import { mongodbAdapter } from "@better-auth/mongo-adapter";
-import { db, mongoClient } from "./db.js";
+import { db, mongoClient, toObjectId } from "./db.js";
 import { getAllowedOrigins, getBetterAuthUrl } from "./utils/helpers.js";
 
 const configuredOrigins = getAllowedOrigins();
@@ -77,6 +77,21 @@ export const auth = betterAuth({
                             premium: false,
                         },
                     };
+                },
+            },
+        },
+        session: {
+            create: {
+                before: async (session) => {
+                    const userDoc = await db.collection("user").findOne({
+                        _id: toObjectId(session.userId),
+                    });
+
+                    if (userDoc?.disabled === true) {
+                        throw new Error("This account has been deactivated.");
+                    }
+
+                    return { data: session };
                 },
             },
         },

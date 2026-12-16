@@ -10,8 +10,12 @@ function countByStatus(docs, statuses) {
     const counts = Object.fromEntries(statuses.map((status) => [status, 0]));
 
     for (const doc of docs) {
-        if (counts[doc.status] !== undefined) {
-            counts[doc.status] += 1;
+        const normalized =
+            typeof doc.status === "string" && doc.status.trim()
+                ? doc.status.trim().toLowerCase()
+                : "pending";
+        if (counts[normalized] !== undefined) {
+            counts[normalized] += 1;
         }
     }
 

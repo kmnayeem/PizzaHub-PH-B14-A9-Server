@@ -17,7 +17,7 @@ import {
 } from "../utils/helpers.js";
 
 const router = Router();
-const { products, users, ratings } = getCollections();
+const { products, users, ratings, orders } = getCollections();
 
 async function attachVendors(productDocs, { includeEmail = false } = {}) {
     if (!productDocs.length) return [];
@@ -116,14 +116,38 @@ router.get("/api/products", async (req, res) => {
             filter.category = normalized;
         }
 
-        const min = Number.parseFloat(String(minPrice ?? ""));
-        const max = Number.parseFloat(String(maxPrice ?? ""));
+        const hasMin =
+            minPrice !== undefined && String(minPrice).trim() !== "";
+        const hasMax =
+            maxPrice !== undefined && String(maxPrice).trim() !== "";
+        const min = hasMin ? Number(String(minPrice).trim()) : null;
+        const max = hasMax ? Number(String(maxPrice).trim()) : null;
 
-        if (Number.isFinite(min) || Number.isFinite(max)) {
+        if (hasMin && (!Number.isFinite(min) || min < 0)) {
+            return res.status(400).json({
+                success: false,
+                message: "Minimum price must be 0 or greater.",
+            });
+        }
+
+        if (hasMax && (!Number.isFinite(max) || max < 0)) {
+            return res.status(400).json({
+                success: false,
+                message: "Maximum price must be 0 or greater.",
+            });
+        }
+
+        if (hasMin && hasMax && min > max) {
+            return res.status(400).json({
+                success: false,
+                message: "Minimum price cannot be greater than maximum price.",
+            });
+        }
+
+        if (hasMin || hasMax) {
             filter.price = {};
-            if (Number.isFinite(min)) filter.price.$gte = min;
-            if (Number.isFinite(max)) filter.price.$lte = max;
-            if (Object.keys(filter.price).length === 0) delete filter.price;
+            if (hasMin) filter.price.$gte = min;
+            if (hasMax) filter.price.$lte = max;
         }
 
         const sortOptions = {
@@ -235,17 +259,27 @@ router.get("/api/products/:id", optionalAuth, async (req, res) => {
         });
 
         let myRating = null;
+        let canRate = false;
         if (req.user?.role === "customer") {
-            const existingRating = await ratings.findOne({
-                productId: String(doc._id),
-                customerId: req.user.id,
-            });
+            const [existingRating, qualifyingOrder] = await Promise.all([
+                ratings.findOne({
+                    productId: String(doc._id),
+                    customerId: req.user.id,
+                }),
+                orders.findOne({
+                    customerId: req.user.id,
+                    productId: String(doc._id),
+                    status: "completed",
+                }),
+            ]);
             myRating = existingRating?.rating ?? null;
+            canRate = Boolean(qualifyingOrder);
         }
 
         return res.json({
             success: true,
             myRating,
+            canRate,
             product: {
                 ...product,
                 ...(isOwner || isAdmin
@@ -303,6 +337,22 @@ router.post(
             }
 
             const productIdStr = String(product._id);
+
+            const qualifyingOrder = await orders.findOne({
+                customerId: req.user.id,
+                productId: productIdStr,
+                status: "completed",
+            });
+
+            if (!qualifyingOrder) {
+                return res.status(403).json({
+                    success: false,
+                    code: "PURCHASE_REQUIRED",
+                    message:
+                        "You can rate this pizza only after your order for it is completed.",
+                });
+            }
+
             const now = new Date();
 
             await ratings.updateOne(

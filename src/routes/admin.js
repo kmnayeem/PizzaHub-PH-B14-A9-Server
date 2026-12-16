@@ -16,7 +16,7 @@ import {
 } from "../utils/helpers.js";
 
 const router = Router();
-const { users, products, orders, payments } = getCollections();
+const { users, products, orders, payments, sessions } = getCollections();
 
 function buildSearchAnd(filters) {
     const and = [];
@@ -286,6 +286,107 @@ router.get(
             });
         }
     }
+);
+
+async function deactivateUserHandler(req, res) {
+    try {
+        const objectId = toValidObjectId(req.params.id);
+
+        if (!objectId) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid user ID.",
+            });
+        }
+
+        const targetId = String(objectId);
+
+        if (targetId === String(req.user.id)) {
+            return res.status(400).json({
+                success: false,
+                message: "You cannot deactivate your own admin account.",
+            });
+        }
+
+        const targetUser = await users.findOne({ _id: objectId });
+
+        if (!targetUser) {
+            return res.status(404).json({
+                success: false,
+                message: "User not found.",
+            });
+        }
+
+        if (targetUser.role === "admin") {
+            return res.status(403).json({
+                success: false,
+                message: "Admin accounts cannot be deactivated here.",
+            });
+        }
+
+        const now = new Date();
+
+        await users.updateOne(
+            { _id: objectId },
+            {
+                $set: {
+                    disabled: true,
+                    disabledAt: now,
+                    disabledBy: req.user.id,
+                    updatedAt: now,
+                },
+            }
+        );
+
+        // Invalidate active Better Auth sessions while keeping historical orders/payments intact
+        await sessions.deleteMany({
+            $or: [{ userId: targetId }, { userId: objectId }],
+        });
+
+        let deactivatedProducts = 0;
+        if (targetUser.role === "vendor") {
+            const productResult = await products.updateMany(
+                { vendorId: targetId, status: { $ne: "rejected" } },
+                {
+                    $set: {
+                        status: "rejected",
+                        rejectionReason: "Vendor account deactivated by admin",
+                        updatedAt: now,
+                    },
+                }
+            );
+            deactivatedProducts = productResult.modifiedCount || 0;
+        }
+
+        const updatedUser = await users.findOne({ _id: objectId });
+
+        return res.json({
+            success: true,
+            message: `${targetUser.role === "vendor" ? "Vendor" : "Customer"} account deactivated.`,
+            deactivatedProducts,
+            user: sanitizeUser({ ...updatedUser, id: targetId }),
+        });
+    } catch (error) {
+        console.error("Admin deactivate user error:", error?.message || error);
+        return res.status(500).json({
+            success: false,
+            message: "Unable to deactivate user account.",
+        });
+    }
+}
+
+router.patch(
+    "/api/admin/users/:id/deactivate",
+    requireAuth,
+    requireRole("admin"),
+    deactivateUserHandler
+);
+
+router.delete(
+    "/api/admin/users/:id",
+    requireAuth,
+    requireRole("admin"),
+    deactivateUserHandler
 );
 
 async function getMarketplaceStatsForIds({ productIds, vendorOrderIds, customerIds }) {
@@ -778,13 +879,26 @@ router.patch(
     }
 );
 
+const PENDING_ORDER_FILTER = {
+    $or: [
+        { status: { $regex: "^pending$", $options: "i" } },
+        { status: { $exists: false } },
+        { status: null },
+        { status: "" },
+    ],
+};
+
 router.get(
     "/api/admin/orders",
     requireAuth,
     requireRole("admin"),
     async (req, res) => {
         try {
-            const { search = "", status = "" } = req.query;
+            const {
+                search = "",
+                status = "",
+                sort = "newest",
+            } = req.query;
             const { page, limit, skip } = parsePagination(req.query, 12, 100);
             const and = [];
 
@@ -805,30 +919,47 @@ router.get(
             }
 
             if (typeof status === "string" && status.trim()) {
-                if (!ORDER_STATUSES.includes(status)) {
+                const normalizedStatus = status.trim().toLowerCase();
+                if (!ORDER_STATUSES.includes(normalizedStatus)) {
                     return res.status(400).json({
                         success: false,
                         message: "Invalid order status filter.",
                     });
                 }
-                and.push({ status });
+                if (normalizedStatus === "pending") {
+                    and.push(PENDING_ORDER_FILTER);
+                } else {
+                    and.push({
+                        status: { $regex: `^${normalizedStatus}$`, $options: "i" },
+                    });
+                }
             }
 
             const filter = buildSearchAnd(and);
 
-            const [docs, total] = await Promise.all([
+            const sortMap = {
+                newest: { createdAt: -1 },
+                oldest: { createdAt: 1 },
+                amount_desc: { totalAmount: -1, createdAt: -1 },
+                amount_asc: { totalAmount: 1, createdAt: -1 },
+            };
+            const sortQuery = sortMap[sort] || sortMap.newest;
+
+            const [docs, total, pendingCount] = await Promise.all([
                 orders
                     .find(filter)
-                    .sort({ createdAt: -1 })
+                    .sort(sortQuery)
                     .skip(skip)
                     .limit(limit)
                     .toArray(),
                 orders.countDocuments(filter),
+                orders.countDocuments(PENDING_ORDER_FILTER),
             ]);
 
             return res.json({
                 success: true,
                 orders: docs.map(serializeOrder),
+                pendingCount,
                 total,
                 page,
                 limit,

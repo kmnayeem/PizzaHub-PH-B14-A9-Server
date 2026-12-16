@@ -144,10 +144,61 @@ router.post("/api/orders", requireAuth, async (req, res) => {
     }
 });
 
+function parseOrderAmountRange(query, res) {
+    const rawMin = query?.minAmount;
+    const rawMax = query?.maxAmount;
+    const hasMin = rawMin !== undefined && String(rawMin).trim() !== "";
+    const hasMax = rawMax !== undefined && String(rawMax).trim() !== "";
+    const parsedMin = hasMin ? Number(String(rawMin).trim()) : null;
+    const parsedMax = hasMax ? Number(String(rawMax).trim()) : null;
+
+    if (hasMin && (!Number.isFinite(parsedMin) || parsedMin < 0)) {
+        res.status(400).json({
+            success: false,
+            message: "Minimum order amount must be 0 or greater.",
+        });
+        return { error: true };
+    }
+
+    if (hasMax && (!Number.isFinite(parsedMax) || parsedMax < 0)) {
+        res.status(400).json({
+            success: false,
+            message: "Maximum order amount must be 0 or greater.",
+        });
+        return { error: true };
+    }
+
+    if (hasMin && hasMax && parsedMin > parsedMax) {
+        res.status(400).json({
+            success: false,
+            message:
+                "Minimum order amount cannot be greater than maximum order amount.",
+        });
+        return { error: true };
+    }
+
+    if (!hasMin && !hasMax) {
+        return { error: false, filter: null };
+    }
+
+    const filter = {};
+    if (hasMin) filter.$gte = parsedMin;
+    if (hasMax) filter.$lte = parsedMax;
+    return { error: false, filter };
+}
+
 router.get("/api/orders/my", requireAuth, async (req, res) => {
     try {
+        const range = parseOrderAmountRange(req.query, res);
+        if (range.error) return;
+
+        const filter = { customerId: req.user.id };
+        if (range.filter) {
+            filter.totalAmount = range.filter;
+        }
+
         const docs = await orders
-            .find({ customerId: req.user.id })
+            .find(filter)
             .sort({ createdAt: -1 })
             .toArray();
 
@@ -232,6 +283,9 @@ router.get(
     requireRole("vendor"),
     async (req, res) => {
         try {
+            const range = parseOrderAmountRange(req.query, res);
+            if (range.error) return;
+
             const filter = { vendorId: req.user.id };
             const status = req.query.status;
 
@@ -243,6 +297,10 @@ router.get(
                     });
                 }
                 filter.status = status;
+            }
+
+            if (range.filter) {
+                filter.totalAmount = range.filter;
             }
 
             const docs = await orders

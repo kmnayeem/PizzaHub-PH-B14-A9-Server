@@ -65,6 +65,10 @@ export async function verifyBearerJwt(token) {
         throw new Error("User not found for JWT subject");
     }
 
+    if (user.disabled) {
+        throw new Error("Account has been deactivated");
+    }
+
     return { payload, user };
 }
 
@@ -113,6 +117,8 @@ export function normalizeUser(user) {
         image: typeof user.image === "string" && user.image ? user.image : null,
         role,
         premium: user.premium === true,
+        disabled: user.disabled === true,
+        disabledAt: user.disabledAt || null,
         location: typeof user.location === "string" ? user.location.trim() : "",
         emailVerified: user.emailVerified === true,
         createdAt: user.createdAt || null,
@@ -144,7 +150,7 @@ export async function getSessionUserFromRequest(req) {
     if (!session?.user) return null;
 
     const user = await findNormalizedUser(session.user.id, session.user);
-    if (!user) return null;
+    if (!user || user.disabled) return null;
 
     return {
         session: session.session,
