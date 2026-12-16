@@ -17,7 +17,7 @@ import {
 } from "../utils/helpers.js";
 
 const router = Router();
-const { products, users } = getCollections();
+const { products, users, ratings } = getCollections();
 
 async function attachVendors(productDocs, { includeEmail = false } = {}) {
     if (!productDocs.length) return [];
@@ -124,6 +124,7 @@ router.get("/api/products", async (req, res) => {
             oldest: { createdAt: 1 },
             price_asc: { price: 1, createdAt: -1 },
             price_desc: { price: -1, createdAt: -1 },
+            rating_desc: { averageRating: -1, ratingCount: -1, createdAt: -1 },
             name_asc: { name: 1 },
         };
 
@@ -226,8 +227,18 @@ router.get("/api/products/:id", optionalAuth, async (req, res) => {
             includeEmail: false,
         });
 
+        let myRating = null;
+        if (req.user?.role === "customer") {
+            const existingRating = await ratings.findOne({
+                productId: String(doc._id),
+                customerId: req.user.id,
+            });
+            myRating = existingRating?.rating ?? null;
+        }
+
         return res.json({
             success: true,
+            myRating,
             product: {
                 ...product,
                 ...(isOwner || isAdmin
@@ -246,6 +257,108 @@ router.get("/api/products/:id", optionalAuth, async (req, res) => {
         });
     }
 });
+
+router.post(
+    "/api/products/:id/rating",
+    requireAuth,
+    requireRole("customer"),
+    async (req, res) => {
+        try {
+            const objectId = toValidObjectId(req.params.id);
+
+            if (!objectId) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Invalid product ID.",
+                });
+            }
+
+            const ratingValue = Number(req.body?.rating);
+
+            if (
+                !Number.isInteger(ratingValue) ||
+                ratingValue < 1 ||
+                ratingValue > 5
+            ) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Rating must be a whole number from 1 to 5.",
+                });
+            }
+
+            const product = await products.findOne({ _id: objectId });
+
+            if (!product || product.status !== "approved") {
+                return res.status(404).json({
+                    success: false,
+                    message: "This pizza is not available for rating.",
+                });
+            }
+
+            const productIdStr = String(product._id);
+            const now = new Date();
+
+            await ratings.updateOne(
+                { productId: productIdStr, customerId: req.user.id },
+                {
+                    $set: {
+                        rating: ratingValue,
+                        updatedAt: now,
+                    },
+                    $setOnInsert: {
+                        productId: productIdStr,
+                        customerId: req.user.id,
+                        createdAt: now,
+                    },
+                },
+                { upsert: true }
+            );
+
+            const [stats] = await ratings
+                .aggregate([
+                    { $match: { productId: productIdStr } },
+                    {
+                        $group: {
+                            _id: "$productId",
+                            avg: { $avg: "$rating" },
+                            count: { $sum: 1 },
+                        },
+                    },
+                ])
+                .toArray();
+
+            const averageRating = stats
+                ? Number(Number(stats.avg).toFixed(1))
+                : ratingValue;
+            const ratingCount = stats ? stats.count : 1;
+
+            await products.updateOne(
+                { _id: objectId },
+                {
+                    $set: {
+                        averageRating,
+                        ratingCount,
+                        updatedAt: now,
+                    },
+                }
+            );
+
+            return res.json({
+                success: true,
+                message: "Rating saved.",
+                averageRating,
+                ratingCount,
+                myRating: ratingValue,
+            });
+        } catch (error) {
+            console.error("Rate product error:", error?.message || error);
+            return res.status(500).json({
+                success: false,
+                message: "Unable to save your rating.",
+            });
+        }
+    }
+);
 
 router.post(
     "/api/products",

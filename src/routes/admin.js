@@ -843,6 +843,126 @@ router.get(
     }
 );
 
+router.patch(
+    "/api/admin/orders/:id/approve",
+    requireAuth,
+    requireRole("admin"),
+    async (req, res) => {
+        try {
+            const objectId = toValidObjectId(req.params.id);
+
+            if (!objectId) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Invalid order ID.",
+                });
+            }
+
+            const now = new Date();
+            const result = await orders.findOneAndUpdate(
+                { _id: objectId, status: "pending" },
+                {
+                    $set: {
+                        status: "accepted",
+                        acceptedAt: now,
+                        approvedByAdminId: req.user.id,
+                        updatedAt: now,
+                    },
+                },
+                { returnDocument: "after" }
+            );
+
+            const updated = result && result.value ? result.value : result;
+
+            if (!updated) {
+                const existing = await orders.findOne({ _id: objectId });
+                if (!existing) {
+                    return res.status(404).json({
+                        success: false,
+                        message: "Order not found.",
+                    });
+                }
+                return res.status(409).json({
+                    success: false,
+                    message: "Only pending orders can be approved.",
+                });
+            }
+
+            return res.json({
+                success: true,
+                message: "Order approved.",
+                order: serializeOrder(updated),
+            });
+        } catch (error) {
+            console.error("Admin approve order error:", error?.message || error);
+            return res.status(500).json({
+                success: false,
+                message: "Unable to approve order.",
+            });
+        }
+    }
+);
+
+router.patch(
+    "/api/admin/orders/:id/reject",
+    requireAuth,
+    requireRole("admin"),
+    async (req, res) => {
+        try {
+            const objectId = toValidObjectId(req.params.id);
+
+            if (!objectId) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Invalid order ID.",
+                });
+            }
+
+            const now = new Date();
+            const result = await orders.findOneAndUpdate(
+                { _id: objectId, status: "pending" },
+                {
+                    $set: {
+                        status: "cancelled",
+                        cancelledAt: now,
+                        cancelledBy: "admin",
+                        updatedAt: now,
+                    },
+                },
+                { returnDocument: "after" }
+            );
+
+            const updated = result && result.value ? result.value : result;
+
+            if (!updated) {
+                const existing = await orders.findOne({ _id: objectId });
+                if (!existing) {
+                    return res.status(404).json({
+                        success: false,
+                        message: "Order not found.",
+                    });
+                }
+                return res.status(409).json({
+                    success: false,
+                    message: "Only pending orders can be rejected.",
+                });
+            }
+
+            return res.json({
+                success: true,
+                message: "Order rejected.",
+                order: serializeOrder(updated),
+            });
+        } catch (error) {
+            console.error("Admin reject order error:", error?.message || error);
+            return res.status(500).json({
+                success: false,
+                message: "Unable to reject order.",
+            });
+        }
+    }
+);
+
 router.get(
     "/api/admin/payments",
     requireAuth,

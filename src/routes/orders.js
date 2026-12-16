@@ -37,11 +37,14 @@ async function loadOrderWithAccess(req, res) {
 
 router.post("/api/orders", requireAuth, async (req, res) => {
     try {
-        if (req.user.role === "vendor") {
+        if (req.user.role === "vendor" || req.user.role === "admin") {
             return res.status(403).json({
                 success: false,
-                code: "VENDOR_ORDER_FORBIDDEN",
-                message: "Vendor accounts cannot place customer pizza orders.",
+                code: "ORDER_ROLE_FORBIDDEN",
+                message:
+                    req.user.role === "admin"
+                        ? "Admin accounts cannot place pizza orders."
+                        : "Vendor accounts cannot place customer pizza orders.",
             });
         }
 

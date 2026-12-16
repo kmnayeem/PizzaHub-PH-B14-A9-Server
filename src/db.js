@@ -22,10 +22,12 @@ async function ensureIndexesAndDefaults() {
     const products = db.collection("products");
     const orders = db.collection("orders");
     const payments = db.collection("payments");
+    const ratings = db.collection("ratings");
     const users = db.collection("user");
 
     await Promise.all([
         products.createIndex({ status: 1, createdAt: -1 }),
+        products.createIndex({ status: 1, averageRating: -1, ratingCount: -1, createdAt: -1 }),
         products.createIndex({ vendorId: 1, createdAt: -1 }),
         products.createIndex({ category: 1 }),
         orders.createIndex({ customerId: 1, createdAt: -1 }),
@@ -34,6 +36,8 @@ async function ensureIndexesAndDefaults() {
         payments.createIndex({ stripeSessionId: 1 }, { unique: true }),
         payments.createIndex({ userId: 1, createdAt: -1 }),
         payments.createIndex({ verified: 1, createdAt: -1 }),
+        ratings.createIndex({ productId: 1, customerId: 1 }, { unique: true }),
+        ratings.createIndex({ productId: 1 }),
     ]);
 
     await users.updateMany(
@@ -87,6 +91,7 @@ export function getCollections() {
         products: db.collection("products"),
         orders: db.collection("orders"),
         payments: db.collection("payments"),
+        ratings: db.collection("ratings"),
     };
 }
 
