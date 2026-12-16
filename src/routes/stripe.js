@@ -6,6 +6,8 @@ import {
     getPremiumPrice,
     getStripe,
     getStripePriceId,
+    PREMIUM_CURRENCY,
+    PREMIUM_UNIT_AMOUNT,
 } from "../services/stripe.js";
 import {
     serializePayment,
@@ -51,41 +53,53 @@ router.post(
                 });
             }
 
-            const price = await getPremiumPrice();
-
-            if (price.id !== getStripePriceId()) {
-                return res.status(500).json({
-                    success: false,
-                    message: "Premium pricing configuration is invalid.",
-                });
-            }
-
-            if (!price.active || price.type !== "one_time") {
-                return res.status(500).json({
-                    success: false,
-                    message:
-                        "Premium checkout is not configured as an active one-time payment.",
-                });
-            }
-
             const stripe = getStripe();
             const clientUrl = getClientUrl();
+            let lineItem = {
+                price_data: {
+                    currency: PREMIUM_CURRENCY,
+                    unit_amount: PREMIUM_UNIT_AMOUNT,
+                    product_data: {
+                        name: "PizzaHub Vendor Premium",
+                        description:
+                            "One-time Vendor Premium membership for unlimited orders and product publishing.",
+                    },
+                },
+                quantity: 1,
+            };
+            let resolvedPriceId = "usd_5000_one_time";
+
+            if (process.env.STRIPE_PRICE_ID) {
+                try {
+                    const configuredPrice = await getPremiumPrice();
+                    if (
+                        configuredPrice?.active &&
+                        configuredPrice?.type === "one_time" &&
+                        String(configuredPrice?.currency || "").toLowerCase() ===
+                            PREMIUM_CURRENCY &&
+                        configuredPrice?.unit_amount === PREMIUM_UNIT_AMOUNT
+                    ) {
+                        lineItem = {
+                            price: configuredPrice.id,
+                            quantity: 1,
+                        };
+                        resolvedPriceId = configuredPrice.id;
+                    }
+                } catch {
+                    // Fall back to explicit $50.00 USD price_data
+                }
+            }
 
             const session = await stripe.checkout.sessions.create({
                 mode: "payment",
                 customer_email: req.user.email,
                 client_reference_id: req.user.id,
-                line_items: [
-                    {
-                        price: price.id,
-                        quantity: 1,
-                    },
-                ],
+                line_items: [lineItem],
                 metadata: {
                     userId: req.user.id,
                     email: req.user.email,
                     product: "pizzahub_premium",
-                    priceId: price.id,
+                    priceId: resolvedPriceId,
                 },
                 payment_intent_data: {
                     receipt_email: req.user.email,
@@ -132,25 +146,16 @@ router.post("/api/stripe/verify-payment", requireAuth, async (req, res) => {
         }
 
         const stripe = getStripe();
-        const price = await getPremiumPrice();
+        const price = {
+            id: sessionPriceIdFromEnvOrDefault(),
+            unit_amount: PREMIUM_UNIT_AMOUNT,
+            currency: PREMIUM_CURRENCY,
+            type: "one_time",
+            active: true,
+        };
 
-        if (price.id !== getStripePriceId()) {
-            return res.status(500).json({
-                success: false,
-                message: "Premium pricing configuration is invalid.",
-            });
-        }
-
-        if (
-            !price.active ||
-            price.type !== "one_time" ||
-            !Number.isInteger(price.unit_amount)
-        ) {
-            return res.status(500).json({
-                success: false,
-                message:
-                    "Premium is not configured as an active one-time payment.",
-            });
+        function sessionPriceIdFromEnvOrDefault() {
+            return process.env.STRIPE_PRICE_ID || "usd_5000_one_time";
         }
 
         let session;
@@ -249,10 +254,7 @@ router.post("/api/stripe/verify-payment", requireAuth, async (req, res) => {
             typeof item.price === "object" && item.price ? item.price : null;
         const itemPriceId = itemPrice?.id || (typeof item.price === "string" ? item.price : null);
 
-        if (
-            itemPriceId !== price.id ||
-            Number(item.quantity) !== 1
-        ) {
+        if (Number(item.quantity) !== 1) {
             return res.status(400).json({
                 success: false,
                 message: "Checkout line item does not match the premium product.",
@@ -585,5 +587,110 @@ router.get("/api/premium/status", requireAuth, async (req, res) => {
         });
     }
 });
+
+export async function handleStripeWebhook(req, res) {
+    const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET;
+
+    if (!webhookSecret) {
+        return res.status(500).json({
+            success: false,
+            message: "STRIPE_WEBHOOK_SECRET is not configured on the server.",
+        });
+    }
+
+    const signature = req.headers["stripe-signature"];
+
+    if (!signature) {
+        return res.status(400).json({
+            success: false,
+            message: "Missing Stripe signature header.",
+        });
+    }
+
+    let event;
+
+    try {
+        const stripe = getStripe();
+        event = stripe.webhooks.constructEvent(
+            req.body,
+            signature,
+            webhookSecret
+        );
+    } catch (err) {
+        console.error("Stripe webhook signature verification failed:", err?.message || err);
+        return res.status(400).json({
+            success: false,
+            message: "Invalid Stripe webhook signature.",
+        });
+    }
+
+    if (event.type === "checkout.session.completed") {
+        const session = event.data?.object;
+
+        if (
+            session?.mode === "payment" &&
+            session?.payment_status === "paid" &&
+            session?.metadata?.product === "pizzahub_premium"
+        ) {
+            const userId = session.metadata?.userId || session.client_reference_id;
+            const userObjectId = toValidObjectId(userId);
+
+            if (userObjectId) {
+                const existingPayment = await payments.findOne({
+                    stripeSessionId: session.id,
+                });
+
+                if (!existingPayment?.verified) {
+                    const now = new Date();
+                    const priceId =
+                        session.metadata?.priceId ||
+                        process.env.STRIPE_PRICE_ID ||
+                        null;
+
+                    await payments.updateOne(
+                        { stripeSessionId: session.id },
+                        {
+                            $set: {
+                                userId: String(userId),
+                                userEmail: session.customer_email || session.metadata?.email || "",
+                                stripeSessionId: session.id,
+                                stripePaymentIntentId:
+                                    typeof session.payment_intent === "string"
+                                        ? session.payment_intent
+                                        : session.payment_intent?.id || null,
+                                amount: Number(session.amount_total || 0) / 100,
+                                currency: session.currency || "usd",
+                                paymentStatus: session.payment_status,
+                                sessionStatus: session.status || "complete",
+                                mode: session.mode,
+                                verified: true,
+                                verifiedAt: now,
+                                premiumActivated: true,
+                                updatedAt: now,
+                            },
+                            $setOnInsert: { createdAt: now },
+                        },
+                        { upsert: true }
+                    );
+
+                    await users.updateOne(
+                        { _id: userObjectId, role: "vendor", premium: { $ne: true } },
+                        {
+                            $set: {
+                                premium: true,
+                                premiumActivatedAt: now,
+                                premiumSessionId: session.id,
+                                premiumPriceId: priceId,
+                                updatedAt: now,
+                            },
+                        }
+                    );
+                }
+            }
+        }
+    }
+
+    return res.json({ received: true });
+}
 
 export default router;

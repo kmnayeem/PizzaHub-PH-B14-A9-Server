@@ -70,25 +70,45 @@ export async function getPremiumProduct() {
     }
 }
 
+export const PREMIUM_UNIT_AMOUNT = 5000;
+export const PREMIUM_CURRENCY = "usd";
+
 export async function getPremiumInfo() {
-    const price = await getPremiumPrice();
-    const product = await getPremiumProduct();
+    let price = null;
+    let product = null;
+
+    try {
+        if (process.env.STRIPE_PRICE_ID) {
+            price = await getPremiumPrice();
+            product = await getPremiumProduct();
+        }
+    } catch {
+        price = null;
+        product = null;
+    }
+
+    const isUsdFifty =
+        price &&
+        String(price.currency || "").toLowerCase() === PREMIUM_CURRENCY &&
+        price.unit_amount === PREMIUM_UNIT_AMOUNT;
 
     return {
-        priceId: price.id,
-        unitAmount: price.unit_amount,
-        amount: Number(price.unit_amount || 0) / 100,
-        currency: price.currency,
-        currencyLabel: String(price.currency || "").toUpperCase(),
-        mode: price.type,
-        isOneTime: price.type === "one_time",
-        active: price.active === true,
-        recurring: price.recurring || null,
+        priceId: isUsdFifty ? price.id : null,
+        unitAmount: PREMIUM_UNIT_AMOUNT,
+        amount: PREMIUM_UNIT_AMOUNT / 100,
+        currency: PREMIUM_CURRENCY,
+        currencyLabel: "USD",
+        mode: "one_time",
+        isOneTime: true,
+        active: isUsdFifty ? price.active === true : true,
+        recurring: null,
         productId:
-            typeof price.product === "string"
+            isUsdFifty && typeof price.product === "string"
                 ? price.product
-                : price.product?.id || null,
-        productName: product?.name || "PizzaHub Premium",
+                : isUsdFifty
+                  ? price.product?.id || null
+                  : null,
+        productName: product?.name || "PizzaHub Vendor Premium",
         productDescription: product?.description || null,
     };
 }

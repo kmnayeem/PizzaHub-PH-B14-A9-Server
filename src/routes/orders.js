@@ -37,6 +37,14 @@ async function loadOrderWithAccess(req, res) {
 
 router.post("/api/orders", requireAuth, async (req, res) => {
     try {
+        if (req.user.role === "vendor") {
+            return res.status(403).json({
+                success: false,
+                code: "VENDOR_ORDER_FORBIDDEN",
+                message: "Vendor accounts cannot place customer pizza orders.",
+            });
+        }
+
         const body = req.body || {};
         const productObjectId = toValidObjectId(body.productId);
         const quantity = Number(body.quantity);
@@ -239,9 +247,20 @@ router.get(
                 .sort({ createdAt: -1 })
                 .toArray();
 
+            const usedFreeOrders = await orders.countDocuments({
+                vendorId: req.user.id,
+                status: { $in: ["accepted", "completed"] },
+            });
+
             return res.json({
                 success: true,
                 orders: docs.map(serializeOrder),
+                freeOrderLimit: {
+                    limit: 3,
+                    used: usedFreeOrders,
+                    remaining: Math.max(0, 3 - usedFreeOrders),
+                    unlimited: req.user.premium === true,
+                },
             });
         } catch (error) {
             console.error("Vendor orders error:", error?.message || error);
@@ -276,6 +295,22 @@ router.patch(
                     success: false,
                     message: "Only pending orders can be accepted.",
                 });
+            }
+
+            if (req.user.premium !== true) {
+                const usedCount = await orders.countDocuments({
+                    vendorId: req.user.id,
+                    status: { $in: ["accepted", "completed"] },
+                });
+
+                if (usedCount >= 3) {
+                    return res.status(403).json({
+                        success: false,
+                        code: "FREE_ORDER_LIMIT_REACHED",
+                        message:
+                            "You have reached your free order limit (3 orders). Purchase Premium to manage unlimited orders.",
+                    });
+                }
             }
 
             const now = new Date();

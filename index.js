@@ -11,7 +11,7 @@ import productsRouter from "./src/routes/products.js";
 import ordersRouter from "./src/routes/orders.js";
 import dashboardRouter from "./src/routes/dashboard.js";
 import adminRouter from "./src/routes/admin.js";
-import stripeRouter from "./src/routes/stripe.js";
+import stripeRouter, { handleStripeWebhook } from "./src/routes/stripe.js";
 
 const app = express();
 const port = Number(process.env.PORT) || 8000;
@@ -40,6 +40,12 @@ app.use(
 );
 
 app.all("/api/auth/{*splat}", toNodeHandler(auth));
+
+app.post(
+    "/api/stripe/webhook",
+    express.raw({ type: "application/json" }),
+    handleStripeWebhook
+);
 
 app.use(express.json({ limit: "1mb" }));
 app.use(express.urlencoded({ extended: false, limit: "1mb" }));
