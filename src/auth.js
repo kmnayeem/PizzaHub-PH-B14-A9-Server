@@ -1,4 +1,5 @@
 import { betterAuth } from "better-auth";
+import { jwt } from "better-auth/plugins";
 import { mongodbAdapter } from "@better-auth/mongo-adapter";
 import { db, mongoClient } from "./db.js";
 
@@ -15,6 +16,14 @@ export const auth = betterAuth({
         process.env.BETTER_AUTH_URL ||
         `http://localhost:${process.env.PORT || 8000}`,
     trustedOrigins: [...new Set(configuredOrigins)],
+    plugins: [jwt()],
+    session: {
+        cookieCache: {
+            enabled: true,
+            strategy: "jwt",
+            maxAge: 7 * 24 * 60 * 60,
+        },
+    },
     emailAndPassword: {
         enabled: true,
         autoSignIn: false,

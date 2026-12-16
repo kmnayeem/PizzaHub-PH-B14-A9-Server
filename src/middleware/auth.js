@@ -1,8 +1,103 @@
 import { fromNodeHeaders } from "better-auth/node";
+import { createRemoteJWKSet, jwtVerify } from "jose";
 import { auth } from "../auth.js";
 import { db, toObjectId } from "../db.js";
 
 const VALID_ROLES = ["customer", "vendor", "admin"];
+
+const AUTH_BASE_URL = (
+    process.env.BETTER_AUTH_URL ||
+    `http://localhost:${process.env.PORT || 8000}`
+).replace(/\/$/, "");
+
+let cachedJWKS = null;
+
+function getJWKS() {
+    if (!cachedJWKS) {
+        cachedJWKS = createRemoteJWKSet(
+            new URL(`${AUTH_BASE_URL}/api/auth/jwks`)
+        );
+    }
+    return cachedJWKS;
+}
+
+async function findNormalizedUser(userId, fallbackUser = null) {
+    let freshUser = null;
+    try {
+        freshUser = await db.collection("user").findOne({
+            _id: toObjectId(userId),
+        });
+    } catch {
+        freshUser = null;
+    }
+
+    const source = freshUser || fallbackUser;
+    if (!source) return null;
+
+    return normalizeUser({
+        ...source,
+        id: String(source._id ?? source.id ?? userId),
+    });
+}
+
+export async function verifyBearerJwt(token) {
+    const { payload } = await jwtVerify(token, getJWKS(), {
+        issuer: AUTH_BASE_URL,
+        audience: AUTH_BASE_URL,
+    });
+
+    if (!payload?.sub) {
+        throw new Error("JWT missing subject claim");
+    }
+
+    const user = await findNormalizedUser(payload.sub, {
+        id: payload.sub,
+        name: payload.name,
+        email: payload.email,
+        image: payload.image,
+        role: payload.role,
+        premium: payload.premium,
+        emailVerified: payload.emailVerified,
+    });
+
+    if (!user) {
+        throw new Error("User not found for JWT subject");
+    }
+
+    return { payload, user };
+}
+
+export async function verifyToken(req, res, next) {
+    const authHeader = req.headers.authorization;
+
+    if (!authHeader || !authHeader.startsWith("Bearer ")) {
+        return res.status(401).json({
+            success: false,
+            message: "Unauthorized!",
+        });
+    }
+
+    const token = authHeader.slice(7).trim();
+
+    if (!token) {
+        return res.status(401).json({
+            success: false,
+            message: "Unauthorized!",
+        });
+    }
+
+    try {
+        const { payload, user } = await verifyBearerJwt(token);
+        req.user = user;
+        req.jwtPayload = payload;
+        next();
+    } catch (error) {
+        return res.status(401).json({
+            success: false,
+            message: "Invalid or expired token.",
+        });
+    }
+}
 
 export function normalizeUser(user) {
     if (!user) return null;
@@ -31,31 +126,27 @@ export function sanitizeUser(user) {
 }
 
 export async function getSessionUserFromRequest(req) {
+    const authHeader = req.headers.authorization;
+
+    if (authHeader && authHeader.startsWith("Bearer ")) {
+        const token = authHeader.slice(7).trim();
+        if (!token) return null;
+        const { payload, user } = await verifyBearerJwt(token);
+        return { session: null, jwtPayload: payload, user };
+    }
+
     const session = await auth.api.getSession({
         headers: fromNodeHeaders(req.headers),
     });
 
     if (!session?.user) return null;
 
-    let freshUser = null;
-    try {
-        freshUser = await db.collection("user").findOne({
-            _id: toObjectId(session.user.id),
-        });
-    } catch {
-        freshUser = null;
-    }
-
-    if (!freshUser) {
-        freshUser = session.user;
-    }
+    const user = await findNormalizedUser(session.user.id, session.user);
+    if (!user) return null;
 
     return {
         session: session.session,
-        user: normalizeUser({
-            ...freshUser,
-            id: String(freshUser._id ?? freshUser.id ?? session.user.id),
-        }),
+        user,
     };
 }
 
