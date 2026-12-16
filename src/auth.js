@@ -2,21 +2,32 @@ import { betterAuth } from "better-auth";
 import { jwt } from "better-auth/plugins";
 import { mongodbAdapter } from "@better-auth/mongo-adapter";
 import { db, mongoClient } from "./db.js";
+import { getAllowedOrigins, getBetterAuthUrl } from "./utils/helpers.js";
 
-const configuredOrigins = [
-    process.env.CLIENT_URL || "http://localhost:3000",
-    ...(process.env.TRUSTED_ORIGINS || "").split(","),
-]
-    .map((origin) => origin.trim().replace(/\/$/, ""))
-    .filter(Boolean);
+const configuredOrigins = getAllowedOrigins();
+const authBaseUrl = getBetterAuthUrl();
+
+const useSecureCookies =
+    authBaseUrl.startsWith("https://") || Boolean(process.env.VERCEL);
 
 export const auth = betterAuth({
     secret: process.env.BETTER_AUTH_SECRET,
-    baseURL:
-        process.env.BETTER_AUTH_URL ||
-        `http://localhost:${process.env.PORT || 8000}`,
+    baseURL: authBaseUrl,
     trustedOrigins: [...new Set(configuredOrigins)],
     plugins: [jwt()],
+    advanced: {
+        useSecureCookies,
+        defaultCookieAttributes: useSecureCookies
+            ? {
+                  sameSite: "none",
+                  secure: true,
+                  httpOnly: true,
+              }
+            : {
+                  sameSite: "lax",
+                  httpOnly: true,
+              },
+    },
     session: {
         cookieCache: {
             enabled: true,

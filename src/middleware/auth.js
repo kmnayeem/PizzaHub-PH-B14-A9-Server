@@ -2,17 +2,18 @@ import { fromNodeHeaders } from "better-auth/node";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { auth } from "../auth.js";
 import { db, toObjectId } from "../db.js";
+import { getBetterAuthUrl } from "../utils/helpers.js";
 
 const VALID_ROLES = ["customer", "vendor", "admin"];
 
-const AUTH_BASE_URL = (
-    process.env.BETTER_AUTH_URL ||
-    `http://localhost:${process.env.PORT || 8000}`
-).replace(/\/$/, "");
+const AUTH_BASE_URL = getBetterAuthUrl();
 
 let cachedJWKS = null;
 
 function getJWKS() {
+    if (!AUTH_BASE_URL) {
+        throw new Error("BETTER_AUTH_URL is not configured on the server.");
+    }
     if (!cachedJWKS) {
         cachedJWKS = createRemoteJWKSet(
             new URL(`${AUTH_BASE_URL}/api/auth/jwks`)

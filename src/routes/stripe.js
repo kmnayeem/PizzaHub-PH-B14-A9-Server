@@ -5,11 +5,11 @@ import {
     getPremiumInfo,
     getPremiumPrice,
     getStripe,
-    getStripePriceId,
     PREMIUM_CURRENCY,
     PREMIUM_UNIT_AMOUNT,
 } from "../services/stripe.js";
 import {
+    getClientUrl,
     serializePayment,
     toValidObjectId,
 } from "../utils/helpers.js";
@@ -17,13 +17,6 @@ import { listPaymentsHandler } from "./admin.js";
 
 const router = Router();
 const { users, payments, sessions } = getCollections();
-
-function getClientUrl() {
-    return (process.env.CLIENT_URL || "http://localhost:3000").replace(
-        /\/$/,
-        ""
-    );
-}
 
 router.get("/api/premium/info", async (req, res) => {
     try {
@@ -55,6 +48,13 @@ router.post(
 
             const stripe = getStripe();
             const clientUrl = getClientUrl();
+
+            if (!clientUrl) {
+                return res.status(500).json({
+                    success: false,
+                    message: "CLIENT_URL is not configured on the server.",
+                });
+            }
             let lineItem = {
                 price_data: {
                     currency: PREMIUM_CURRENCY,
@@ -587,110 +587,5 @@ router.get("/api/premium/status", requireAuth, async (req, res) => {
         });
     }
 });
-
-export async function handleStripeWebhook(req, res) {
-    const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET;
-
-    if (!webhookSecret) {
-        return res.status(500).json({
-            success: false,
-            message: "STRIPE_WEBHOOK_SECRET is not configured on the server.",
-        });
-    }
-
-    const signature = req.headers["stripe-signature"];
-
-    if (!signature) {
-        return res.status(400).json({
-            success: false,
-            message: "Missing Stripe signature header.",
-        });
-    }
-
-    let event;
-
-    try {
-        const stripe = getStripe();
-        event = stripe.webhooks.constructEvent(
-            req.body,
-            signature,
-            webhookSecret
-        );
-    } catch (err) {
-        console.error("Stripe webhook signature verification failed:", err?.message || err);
-        return res.status(400).json({
-            success: false,
-            message: "Invalid Stripe webhook signature.",
-        });
-    }
-
-    if (event.type === "checkout.session.completed") {
-        const session = event.data?.object;
-
-        if (
-            session?.mode === "payment" &&
-            session?.payment_status === "paid" &&
-            session?.metadata?.product === "pizzahub_premium"
-        ) {
-            const userId = session.metadata?.userId || session.client_reference_id;
-            const userObjectId = toValidObjectId(userId);
-
-            if (userObjectId) {
-                const existingPayment = await payments.findOne({
-                    stripeSessionId: session.id,
-                });
-
-                if (!existingPayment?.verified) {
-                    const now = new Date();
-                    const priceId =
-                        session.metadata?.priceId ||
-                        process.env.STRIPE_PRICE_ID ||
-                        null;
-
-                    await payments.updateOne(
-                        { stripeSessionId: session.id },
-                        {
-                            $set: {
-                                userId: String(userId),
-                                userEmail: session.customer_email || session.metadata?.email || "",
-                                stripeSessionId: session.id,
-                                stripePaymentIntentId:
-                                    typeof session.payment_intent === "string"
-                                        ? session.payment_intent
-                                        : session.payment_intent?.id || null,
-                                amount: Number(session.amount_total || 0),
-                                currency: session.currency || "usd",
-                                paymentStatus: session.payment_status,
-                                sessionStatus: session.status || "complete",
-                                mode: session.mode,
-                                verified: true,
-                                verifiedAt: now,
-                                premiumActivated: true,
-                                updatedAt: now,
-                            },
-                            $setOnInsert: { createdAt: now },
-                        },
-                        { upsert: true }
-                    );
-
-                    await users.updateOne(
-                        { _id: userObjectId, role: "vendor", premium: { $ne: true } },
-                        {
-                            $set: {
-                                premium: true,
-                                premiumActivatedAt: now,
-                                premiumSessionId: session.id,
-                                premiumPriceId: priceId,
-                                updatedAt: now,
-                            },
-                        }
-                    );
-                }
-            }
-        }
-    }
-
-    return res.json({ received: true });
-}
 
 export default router;

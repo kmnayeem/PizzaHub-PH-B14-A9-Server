@@ -7,6 +7,7 @@ import {
     PRODUCT_STATUSES,
     ORDER_STATUSES,
     escapeRegex,
+    getClientUrl,
     parsePagination,
     serializeOrder,
     serializePayment,
@@ -1002,7 +1003,7 @@ router.get(
             success: true,
             settings: {
                 databaseName: dbNameValue,
-                clientUrl: process.env.CLIENT_URL || "http://localhost:3000",
+                clientUrl: getClientUrl(),
                 premium,
                 premiumError,
                 customerOrders: {

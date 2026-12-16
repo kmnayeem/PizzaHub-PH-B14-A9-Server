@@ -160,3 +160,40 @@ export function toValidObjectId(value) {
 export function roundMoney(value) {
     return Math.round(Number(value) * 100) / 100;
 }
+
+export function getClientUrl() {
+    const fallback =
+        process.env.NODE_ENV !== "production" ? "http://localhost:3000" : "";
+    return (process.env.CLIENT_URL || fallback).trim().replace(/\/$/, "");
+}
+
+export function getAllowedOrigins() {
+    const rawOrigins = [
+        process.env.CLIENT_URL,
+        ...(process.env.TRUSTED_ORIGINS || "").split(","),
+    ];
+
+    if (process.env.NODE_ENV !== "production") {
+        rawOrigins.push("http://localhost:3000");
+    }
+
+    return [
+        ...new Set(
+            rawOrigins
+                .map((origin) =>
+                    typeof origin === "string"
+                        ? origin.trim().replace(/\/$/, "")
+                        : ""
+                )
+                .filter(Boolean)
+        ),
+    ];
+}
+
+export function getBetterAuthUrl() {
+    const fallback =
+        process.env.NODE_ENV !== "production"
+            ? `http://localhost:${process.env.PORT || 8000}`
+            : "";
+    return (process.env.BETTER_AUTH_URL || fallback).trim().replace(/\/$/, "");
+}
