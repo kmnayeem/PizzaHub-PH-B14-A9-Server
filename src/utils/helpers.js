@@ -77,6 +77,7 @@ export function serializeProduct(doc, { includePrivate = false } = {}) {
         vendorId: String(doc.vendorId ?? ""),
         vendorName: doc.vendorName || "",
         vendorImage: doc.vendorImage || null,
+        location: typeof doc.location === "string" ? doc.location : "",
         averageRating:
             typeof doc.averageRating === "number"
                 ? Number(doc.averageRating.toFixed(1))

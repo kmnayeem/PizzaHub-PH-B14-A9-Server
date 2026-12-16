@@ -41,6 +41,7 @@ async function attachVendors(productDocs, { includeEmail = false } = {}) {
                 id: String(vendor._id),
                 name: vendor.name || "PizzaHub Vendor",
                 image: vendor.image || null,
+                location: typeof vendor.location === "string" ? vendor.location : "",
                 ...(includeEmail ? { email: vendor.email || "" } : {}),
             },
         ])
@@ -51,15 +52,21 @@ async function attachVendors(productDocs, { includeEmail = false } = {}) {
             includePrivate: true,
         });
         const vendor = vendorMap.get(String(doc.vendorId));
+        const resolvedLocation =
+            (typeof doc.location === "string" && doc.location.trim()) ||
+            vendor?.location ||
+            "";
 
         return {
             ...serialized,
+            location: resolvedLocation,
             vendor:
                 vendor ||
                 {
                     id: String(doc.vendorId || ""),
                     name: doc.vendorName || "PizzaHub Vendor",
                     image: doc.vendorImage || null,
+                    location: resolvedLocation,
                     ...(includeEmail ? { email: doc.vendorEmail || "" } : {}),
                 },
             vendorName: vendor?.name || doc.vendorName || "",
@@ -386,6 +393,18 @@ router.post(
             const category = normalizeCategory(body.category);
             const image =
                 typeof body.image === "string" ? body.image.trim() : "";
+            const location =
+                typeof body.location === "string"
+                    ? body.location.trim()
+                    : req.user.location || "";
+
+            if (location.length < 2 || location.length > 120) {
+                return res.status(400).json({
+                    success: false,
+                    message:
+                        "Selling location must be between 2 and 120 characters.",
+                });
+            }
 
             if (name.length < 2 || name.length > 120) {
                 return res.status(400).json({
@@ -434,6 +453,9 @@ router.post(
                 vendorName: req.user.name,
                 vendorEmail: req.user.email,
                 vendorImage: req.user.image,
+                location,
+                averageRating: 0,
+                ratingCount: 0,
                 status: "pending",
                 rejectionReason: null,
                 reviewedAt: null,
@@ -560,6 +582,24 @@ router.patch(
                     });
                 }
                 updates.image = image;
+            }
+
+            if (body.location !== undefined) {
+                if (typeof body.location !== "string") {
+                    return res.status(400).json({
+                        success: false,
+                        message: "Location must be text.",
+                    });
+                }
+                const location = body.location.trim();
+                if (location.length < 2 || location.length > 120) {
+                    return res.status(400).json({
+                        success: false,
+                        message:
+                            "Selling location must be between 2 and 120 characters.",
+                    });
+                }
+                updates.location = location;
             }
 
             if (Object.keys(updates).length === 0) {

@@ -59,6 +59,16 @@ async function ensureIndexesAndDefaults() {
         { premium: { $not: { $type: "bool" } } },
         { $set: { premium: false } }
     );
+
+    await products.updateMany(
+        { averageRating: { $exists: false } },
+        { $set: { averageRating: 0 } }
+    );
+
+    await products.updateMany(
+        { ratingCount: { $exists: false } },
+        { $set: { ratingCount: 0 } }
+    );
 }
 
 export function connectMongo() {

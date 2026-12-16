@@ -52,6 +52,26 @@ router.patch("/api/users/me", requireAuth, async (req, res) => {
             }
         }
 
+        if (body.location !== undefined) {
+            if (typeof body.location !== "string") {
+                return res.status(400).json({
+                    success: false,
+                    message: "Location must be text.",
+                });
+            }
+
+            const location = body.location.trim();
+
+            if (location.length > 120) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Location must be 120 characters or less.",
+                });
+            }
+
+            updates.location = location;
+        }
+
         if (Object.keys(updates).length === 0) {
             return res.status(400).json({
                 success: false,

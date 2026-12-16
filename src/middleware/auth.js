@@ -112,6 +112,7 @@ export function normalizeUser(user) {
         image: typeof user.image === "string" && user.image ? user.image : null,
         role,
         premium: user.premium === true,
+        location: typeof user.location === "string" ? user.location.trim() : "",
         emailVerified: user.emailVerified === true,
         createdAt: user.createdAt || null,
         updatedAt: user.updatedAt || null,

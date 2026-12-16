@@ -658,7 +658,7 @@ export async function handleStripeWebhook(req, res) {
                                     typeof session.payment_intent === "string"
                                         ? session.payment_intent
                                         : session.payment_intent?.id || null,
-                                amount: Number(session.amount_total || 0) / 100,
+                                amount: Number(session.amount_total || 0),
                                 currency: session.currency || "usd",
                                 paymentStatus: session.payment_status,
                                 sessionStatus: session.status || "complete",

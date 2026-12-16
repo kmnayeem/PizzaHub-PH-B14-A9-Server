@@ -141,11 +141,38 @@ router.get(
                 "completed",
             ]);
 
-            const verifiedPayments = allPayments.filter(
-                (payment) => payment.verified === true
-            );
+            const seenSessions = new Set();
+            const verifiedPayments = allPayments.filter((payment) => {
+                if (
+                    payment.verified !== true ||
+                    payment.paymentStatus !== "paid"
+                ) {
+                    return false;
+                }
+                if (
+                    payment.stripeSessionId &&
+                    seenSessions.has(payment.stripeSessionId)
+                ) {
+                    return false;
+                }
+                if (payment.stripeSessionId) {
+                    seenSessions.add(payment.stripeSessionId);
+                }
+                return true;
+            });
+
+            const BDT_PER_USD = 120;
             const totalRevenueMinor = verifiedPayments.reduce(
-                (sum, payment) => sum + Number(payment.amount || 0),
+                (sum, payment) => {
+                    const rawAmount = Number(payment.amount || 0);
+                    const currency = String(
+                        payment.currency || "usd"
+                    ).toLowerCase();
+                    if (currency === "bdt") {
+                        return sum + Math.round(rawAmount / BDT_PER_USD);
+                    }
+                    return sum + rawAmount;
+                },
                 0
             );
 
